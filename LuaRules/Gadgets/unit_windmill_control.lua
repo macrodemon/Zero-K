@@ -1,5 +1,12 @@
 
 if not gadgetHandler:IsSyncedCode() then
+	function gadget:RecvFromSynced(cmd, windmillCount)
+		if cmd ~= "windmem" then return end
+		local mem = collectgarbage("count")
+		Spring.Echo("=== Wind Memory Report ===")
+		Spring.Echo("Lua memory: " .. string.format("%.1f", mem) .. " KB")
+		Spring.Echo("Tracked windmills: " .. windmillCount)
+	end
 	return
 end
 --------------------------------------------------------------------------------
@@ -38,6 +45,8 @@ local windmills = IterableMap.New()
 local TIDAL_HEIGHT = -10
 
 local windMin, windMax, windRange
+
+local windAnimEnabled = true  -- toggled by widget via SendLuaRulesMsg
 
 local strength, next_strength, strength_step, step_count = 0,0,0,0
 
@@ -87,25 +96,8 @@ end
 --------------------------------------------------------------------------------
 -- Debug
 
-local function ToggleWindAnimation(cmd, line, words, player)
-	--if not Spring.IsCheatingEnabled() then
-		--return
-	--end
-	GG.Wind_SpinDisabled = not GG.Wind_SpinDisabled
-	
-	if GG.Wind_SpinDisabled then
-		Spring.Echo("Wind animation disabled")
-	else
-		Spring.Echo("Wind animation enabled")
-		local allUnits = Spring.GetAllUnits()
-		for i = 1, #allUnits do
-			local env = Spring.UnitScript.GetScriptEnv(allUnits[i])
-			if env and env.InitializeWind then
-				Spring.UnitScript.CallAsUnit(allUnits[i], env.InitializeWind)
-			end
-		end
-	
-	end
+local function WindMemoryReport()
+	SendToUnsynced("windmem", IterableMap.GetIndexMax(windmills))
 end
 
 -------------------------------------------------------------------------------------
@@ -208,7 +200,15 @@ local function SetupUnit(unitID)
 	}
 	UpdateWindTooltip(unitID, ud, windData)
 	IterableMap.Add(windmills, unitID, windData)
-	
+
+	-- If animation was globally disabled before this unit was built, disable it now.
+	if not windAnimEnabled then
+		local env = Spring.UnitScript.GetScriptEnv(unitID)
+		if env and env.SetWindAnimEnabled then
+			Spring.UnitScript.CallAsUnit(unitID, env.SetWindAnimEnabled, false)
+		end
+	end
+
 	return true, windMin+windRange*windData.myMin, windRange*(1-windData.myMin)
 end
 
@@ -259,7 +259,7 @@ function gadget:Initialize()
 		spSetTeamRulesParam(teamList[i], "WindIncome", 0, alliedTrueTable)
 	end
 	
-	gadgetHandler:AddChatAction("windanim", ToggleWindAnimation, "Toggles windmill animations.")
+	gadgetHandler:AddChatAction("windmem", WindMemoryReport, "Reports Lua memory usage and windmill count.")
 	
 	UpdateWindStrengthAndDir()
 end
@@ -284,6 +284,21 @@ function GG.MoveWindmill(unitID, unitDefID)
 	else
 		local tidalEnabled = (myHeight <= TIDAL_HEIGHT)
 		Spring.UnitScript.CallAsUnit(unitID, env.SetTidalEnabled, tidalEnabled)
+	end
+end
+
+-- Receives "windanim on" / "windanim off" from the LuaUI widget.
+-- Applies the setting to all tracked wind turbines and remembers it for future builds.
+function gadget:RecvLuaMsg(msg, playerID)
+	if msg ~= "windanim on" and msg ~= "windanim off" then return end
+	windAnimEnabled = (msg == "windanim on")
+	local indexMax, keyByIndex = IterableMap.GetBarbarianData(windmills)
+	for i = 1, indexMax do
+		local unitID = keyByIndex[i]
+		local env = Spring.UnitScript.GetScriptEnv(unitID)
+		if env and env.SetWindAnimEnabled then
+			Spring.UnitScript.CallAsUnit(unitID, env.SetWindAnimEnabled, windAnimEnabled)
+		end
 	end
 end
 

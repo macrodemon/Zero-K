@@ -7,10 +7,6 @@ local smokePiece = {base}
 
 local hpi = math.pi*0.5
 
-local UPDATE_PERIOD = 1000
-local BUILD_PERIOD = 500
-
-local turnSpeed = math.rad(20)
 local waterFanSpin = math.rad(30)
 
 local SIG_ANIM = 1
@@ -30,44 +26,25 @@ local function BobTidal()
 		Move(cradle, y_axis, rand(-2,2) * 0.5 - 51, 0.2)
 		Move(cradle, z_axis, rand(-2,2), 0.3)
 		Sleep(1000)
-
-		if GG.Wind_SpinDisabled then
-			StopSpin(fan, z_axis)
-			StopSpin(cradle, y_axis)
-			return
-		end
 	end
 end
 
-local oldWindStrength, oldWindHeading
-function SpinWind()
+-- Spins the fan and turns the cradle toward the current wind heading.
+local function SpinWind()
+	SetSignalMask(SIG_ANIM)
 	while true do
-		if select(5, Spring.GetUnitHealth(unitID)) < 1 then
-			oldWindStrength = nil
-			StopSpin(fan, z_axis)
-			Sleep(BUILD_PERIOD)
-		else
-			if GG.WindStrength and ((oldWindStrength ~= GG.WindStrength) or (oldWindHeading ~= GG.WindHeading)) then
-				oldWindStrength, oldWindHeading = GG.WindStrength, GG.WindHeading
-				local st = baseWind + (GG.WindStrength or 0)*rangeWind
-				Spin(fan, z_axis, -st*(0.94 + 0.08*rand()))
-				Turn(cradle, y_axis, GG.WindHeading - baseDirection + math.pi, turnSpeed)
-			end
-			Sleep(UPDATE_PERIOD + 200*rand())
-		end
-
-		if GG.Wind_SpinDisabled then
-			StopSpin(fan, z_axis)
-			return
-		end
+		local windStrength = Spring.GetGameRulesParam("WindStrength") or 0
+		local windHeading  = Spring.GetGameRulesParam("WindHeading")  or 0
+		local fanSpeed = baseWind + windStrength * rangeWind
+		Spin(fan, z_axis, -fanSpeed)
+		Turn(cradle, y_axis, windHeading - baseDirection + math.pi, math.rad(20))
+		Sleep(10 * 33)  -- re-evaluate every ~10 frames
 	end
 end
 
 function InitializeWind()
 	isWind, baseWind, rangeWind = GG.SetupWindmill(unitID)
-	if isWind then
-		StartThread(SpinWind)
-	else
+	if not isWind then
 		StartThread(BobTidal)
 		Hide(base)
 		Hide(flaot)
@@ -75,6 +52,8 @@ function InitializeWind()
 		Turn(fan, x_axis, hpi)
 		Move(fan, z_axis, 9)
 		Move(fan, y_axis, -5)
+	else
+		StartThread(SpinWind)
 	end
 end
 
@@ -94,11 +73,22 @@ function SetWindParams(newMin, newRange)
 	baseWind, rangeWind = newMin, newRange
 end
 
+-- Called by the gadget when a player toggles the wind animation setting.
+-- Stops or restarts SpinWind without touching tidal generators.
+function SetWindAnimEnabled(enabled)
+	if not isWind then return end
+	Signal(SIG_ANIM)
+	if enabled then
+		StartThread(SpinWind)
+	end
+end
+
 function script.Create()
 	StartThread(GG.Script.SmokeUnit, unitID, smokePiece)
 	baseDirection = math.random() * math.tau
 	Turn(base, y_axis, baseDirection)
 	baseDirection = baseDirection + hpi * Spring.GetUnitBuildFacing(unitID)
+	Spring.SetUnitRulesParam(unitID, "windBaseDir", baseDirection)
 	InitializeWind()
 end
 
